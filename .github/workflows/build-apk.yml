@@ -15,16 +15,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract Android project
+        shell: bash
+        run: |
+          mkdir -p extracted-project
+          unzip -o HIIT-Timer-Android.zip -d extracted-project
+          echo "Extracted files:"
+          ls -la extracted-project
 
       - name: Detect Gradle project root
         id: project
         shell: bash
         run: |
-          echo "Repository contents:"
-          ls -la
-
           while IFS= read -r settings; do
             root="$(dirname "$settings")"
 
@@ -33,10 +38,10 @@ jobs:
               echo "root=$root" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-          done < <(find . -type f \( -name settings.gradle.kts -o -name settings.gradle \))
+          done < <(find extracted-project -type f \( -name settings.gradle.kts -o -name settings.gradle \))
 
           echo "::error::Android Gradle project not found."
-          find . -maxdepth 4 -type f
+          find extracted-project -maxdepth 5 -type f
           exit 1
 
       - name: Setup Java
