@@ -13,59 +13,55 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Extract Android project
-        shell: bash
-        run: |
-          mkdir -p extracted-project
-          unzip -o HIIT-Timer-Android.zip -d extracted-project
-          echo "Extracted files:"
-          ls -la extracted-project
-
-      - name: Detect Gradle project root
+      - uses: actions/checkout@v4
+      - name: Extract project and locate Gradle root
         id: project
         shell: bash
         run: |
-          while IFS= read -r settings; do
+          set -euo pipefail
+          test -f HIIT-Timer-Android.zip
+          mkdir -p extracted-project
+          unzip -q HIIT-Timer-Android.zip -d extracted-project
+          roots=()
+          while IFS= read -r -d '' settings; do
             root="$(dirname "$settings")"
-
-            if [ -f "$root/app/build.gradle.kts" ] || [ -f "$root/app/build.gradle" ]; then
-              echo "Project root: $root"
-              echo "root=$root" >> "$GITHUB_OUTPUT"
-              exit 0
+            if [[ -f "$root/app/build.gradle.kts" || -f "$root/app/build.gradle" ]]; then
+              roots+=("$root")
             fi
-          done < <(find extracted-project -type f \( -name settings.gradle.kts -o -name settings.gradle \))
-
-          echo "::error::Android Gradle project not found."
-          find extracted-project -maxdepth 5 -type f
-          exit 1
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+          done < <(find extracted-project -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print0)
+          if [[ ${#roots[@]} -ne 1 ]]; then
+            echo "Expected one Android Gradle root; found ${#roots[@]}" >&2
+            exit 1
+          fi
+          echo "root=${roots[0]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
       - name: Unit tests
         working-directory: ${{ steps.project.outputs.root }}
         run: gradle testDebugUnitTest --stacktrace
-
+      - name: Android Lint
+        working-directory: ${{ steps.project.outputs.root }}
+        run: gradle lintDebug --stacktrace
       - name: Build debug APK
         working-directory: ${{ steps.project.outputs.root }}
         run: gradle assembleDebug --stacktrace
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: hiit-timer-apk
           path: ${{ steps.project.outputs.root }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Validation reports
+        if: always() && steps.project.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hiit-timer-validation
+          path: |
+            ${{ steps.project.outputs.root }}/app/build/reports/tests/testDebugUnitTest/
+            ${{ steps.project.outputs.root }}/app/build/test-results/testDebugUnitTest/
+            ${{ steps.project.outputs.root }}/app/build/repo
